@@ -1,0 +1,59 @@
+name: Build GNOME RDP image
+
+# Builds docker/ into ghcr.io/<owner>/gnome-rdp:latest.
+# Run it once (and again after changing docker/). Then in any Codespace:
+#   docker run -d --name gnome --privileged --init \
+#     -e VNC_PASSWORD -e FRP_SERVER -e FRP_TOKEN \
+#     -v gnome-home:/home/rdpuser ghcr.io/<owner>/gnome-rdp:latest
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "docker/**"
+      - ".github/workflows/build-gnome-rdp-image.yml"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image name (lowercase)
+        id: img
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/gnome-rdp" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: docker
+          push: true
+          tags: |
+            ${{ steps.img.outputs.name }}:latest
+            ${{ steps.img.outputs.name }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: How to run
+        run: |
+          {
+            echo "### Image ready: \`${{ steps.img.outputs.name }}:latest\`"
+            echo '```bash'
+            echo "docker run -d --name gnome --privileged --init \\"
+            echo "  -e VNC_PASSWORD -e FRP_SERVER -e FRP_TOKEN \\"
+            echo "  -v gnome-home:/home/rdpuser ${{ steps.img.outputs.name }}:latest"
+            echo "docker logs -f gnome"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
