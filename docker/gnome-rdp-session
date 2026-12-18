@@ -1,0 +1,52 @@
+#!/bin/bash
+# GNOME (Wayland, headless) + GNOME Remote Desktop, without systemd.
+# Runs as the desktop user inside dbus-run-session; started by start-desktop.
+set -u
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=ubuntu:GNOME XDG_SESSION_DESKTOP=ubuntu
+export DESKTOP_SESSION=ubuntu GNOME_SHELL_SESSION_MODE=ubuntu
+export XDG_CONFIG_DIRS=/etc/xdg/xdg-ubuntu:/etc/xdg
+export XDG_DATA_DIRS=/usr/share/ubuntu:/usr/local/share:/usr/share
+LOGS="$HOME/.cache/desktop-logs"; mkdir -p "$LOGS"
+GRD="$HOME/.local/share/gnome-remote-desktop"
+
+# RDP settings live in dconf, so they are written inside this D-Bus session.
+grdctl --headless rdp set-tls-cert "$GRD/tls.crt"
+grdctl --headless rdp set-tls-key "$GRD/tls.key"
+grdctl --headless rdp set-credentials "$USER" "$RDP_PASSWORD"
+grdctl --headless rdp disable-view-only
+grdctl --headless rdp enable
+unset RDP_PASSWORD
+
+pipewire >"$LOGS/pipewire.log" 2>&1 &
+sleep 1
+wireplumber >"$LOGS/wireplumber.log" 2>&1 &
+pipewire-pulse >"$LOGS/pipewire-pulse.log" 2>&1 &
+
+gnome-shell --headless >"$LOGS/gnome-shell.log" 2>&1 &
+SHELL_PID=$!
+
+for _ in $(seq 1 30); do [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && break; sleep 1; done
+# Xwayland (for X11 apps such as Chromium and LibreOffice): find its display and cookie.
+for _ in $(seq 1 15); do
+  XW="$(pgrep -u "$(id -u)" -a Xwayland | head -1)"
+  [ -n "$XW" ] && break; sleep 1
+done
+export WAYLAND_DISPLAY=wayland-0
+export DISPLAY="$(echo "$XW" | grep -o ' :[0-9]*' | head -1 | tr -d ' ')"
+export XAUTHORITY="$(echo "$XW" | grep -o -- '-auth [^ ]*' | cut -d' ' -f2)"
+[ -n "$DISPLAY" ] || DISPLAY=:0
+
+# Apps started by the dock are D-Bus activated: give D-Bus the session env.
+dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY \
+  XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP DESKTOP_SESSION \
+  GNOME_SHELL_SESSION_MODE XDG_CONFIG_DIRS XDG_DATA_DIRS XDG_RUNTIME_DIR
+
+# Settings daemons that work without logind (no power/rfkill/etc.).
+for d in a11y-settings color datetime housekeeping keyboard media-keys sound xsettings; do
+  /usr/libexec/gsd-$d >"$LOGS/gsd-$d.log" 2>&1 &
+done
+
+/usr/libexec/gnome-remote-desktop-daemon --headless >"$LOGS/gnome-remote-desktop.log" 2>&1 &
+
+wait "$SHELL_PID"
