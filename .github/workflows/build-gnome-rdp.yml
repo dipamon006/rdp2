@@ -1,10 +1,12 @@
 name: Build GNOME RDP image
 
-# Builds docker/ into ghcr.io/<owner>/gnome-rdp:latest.
+# Builds docker/ into ghcr.io/<owner>/<repo>/gnome-rdp:latest.
+# The repo is part of the name so every repo gets its own package
+# (a package made by another repo refuses pushes: permission_denied).
 # Run it once (and again after changing docker/). Then in any Codespace:
 #   docker run -d --name gnome --privileged --init \
 #     -e VNC_PASSWORD -e FRP_SERVER -e FRP_TOKEN \
-#     -v gnome-home:/home/rdpuser ghcr.io/<owner>/gnome-rdp:latest
+#     -v gnome-home:/home/rdpuser ghcr.io/<owner>/<repo>/gnome-rdp:latest
 
 on:
   workflow_dispatch:
@@ -26,7 +28,7 @@ jobs:
 
       - name: Image name (lowercase)
         id: img
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/gnome-rdp" >> "$GITHUB_OUTPUT"
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}/gnome-rdp" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -43,6 +45,8 @@ jobs:
           tags: |
             ${{ steps.img.outputs.name }}:latest
             ${{ steps.img.outputs.name }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
